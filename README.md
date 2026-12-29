@@ -24,6 +24,240 @@ A Flutter + Firebase family calendar app that finds shared free time across scho
 | ![Profile](docs/screenshots/profile_screen.png) | ![Family location set](docs/screenshots/weather_location.png) | ![Weather on the calendar](docs/screenshots/weather_calendar.png) |
 | Profile — age, gender | Family location — set once by a parent | Weather forecast on the calendar |
 
+### Live web build
+
+The app also runs in the browser with no install step, deployed to
+Firebase Hosting at **https://family-pulse-sznzoj.web.app**.
+
+| | | |
+|---|---|---|
+| ![Welcome](docs/screenshots/web/web_mobile_welcome.png) | ![Create a family](docs/screenshots/web/web_mobile_create_family.png) | ![Family created](docs/screenshots/web/web_mobile_family_created.png) |
+| Signed in, no family yet | Create-a-family form at phone width | Invite code returned and copyable |
+
+| | |
+|---|---|
+| ![Home](docs/screenshots/web/web_mobile_home.png) | ![Navigation](docs/screenshots/web/web_mobile_drawer.png) |
+| Pulse home on iOS Safari | Navigation drawer |
+
+See [docs/screenshots/web/](docs/screenshots/web/) for capture details.
+
+### Azure and CI/CD
+
+Build evidence for the Azure Functions backend and the deployment pipeline —
+the regional policy that ruled out Static Web Apps, the deployed function,
+the 401 proving token validation runs, the seeded demo family, the CI run
+that caught environment drift, and the green pipeline — is in
+[docs/screenshots/azure/](docs/screenshots/azure/).
+
+---
+
+## Try it without installing anything
+
+The web client is live and needs no build step, emulator or device:
+
+**https://family-pulse-sznzoj.web.app**
+
+A seeded demo family was available for review during assessment. Ask for
+credentials if you need to try the app.
+
+That family has three members and fourteen days of overlapping work, school
+and evening commitments, so the free-time search has something realistic to
+work on. Signed in, open **Free time** and tap **Find time across several
+days**. The schedules are deliberately awkward — most days have no three-hour
+window, which is what makes the days that do worth finding.
+
+The seed script that creates it is `azure-functions/scripts/seed-demo-family.js`.
+
+---
+
+## Architecture
+
+FamilyPulse is a Flutter client on Firebase. One capability — the multi-day
+shared free-time search — runs on Azure instead, and the split is deliberate:
+
+```
+Flutter client  ──────────────►  Firebase Auth      identity
+(web + Android)                  Cloud Firestore    all data
+       │
+       │  POST /api/free-slots
+       │  Authorization: Bearer <Firebase ID token>
+       ▼
+Azure Function  ──────────────►  Cloud Firestore    reads, never writes
+(Node, Norway East)              (via Admin SDK)
+```
+
+**Firebase stays the system of record.** The Azure Function issues no tokens,
+stores no users and owns no data. It verifies the caller's existing Firebase
+ID token, confirms that the token's uid belongs to the family being queried,
+reads the same documents the client already reads, and returns a computed
+answer. Nothing was migrated; Azure supplies compute where Firebase is a poor
+fit.
+
+### Why that one feature moved
+
+The single-day free-time finder stays on the device. It reads one day of
+events and must feel instant.
+
+Searching two weeks is a different shape of problem: substantially more
+documents, the scan repeated per day per member, and — the deciding factor —
+every member of the family would otherwise compute an identical answer on
+their own phone. Moving it server-side makes it one computation, keeps the
+work off low-end devices, and puts the result somewhere it can later be
+cached or scheduled.
+
+### The security consequence of using the Admin SDK
+
+The Admin SDK **bypasses Firestore security rules entirely** — it is trusted
+by definition. The membership guarantee that rules provide for free on the
+client path therefore has to be re-implemented by hand in the function:
+
+```js
+const callerDoc = await db.collection('families').doc(familyId)
+  .collection('users').doc(claims.uid).get();
+if (!callerDoc.exists) return json(403, { error: 'not_a_family_member' });
+```
+
+Without those lines, any authenticated FamilyPulse user could read any
+family's calendar by changing one field in the request body. Full detail in
+[`azure-functions/README.md`](azure-functions/README.md).
+
+### Infrastructure
+
+| | |
+|---|---|
+| Web hosting | Firebase Hosting (`family-pulse-sznzoj.web.app`) |
+| Compute | Azure Functions, Node on Functions v4 |
+| Region | Norway East |
+| Resource group | `familypulse-ne` |
+| Storage | `fpstoresznzoj` — Standard_LRS, public blob access disabled |
+
+Azure Static Web Apps was the original hosting target. The subscription
+carries an **Allowed resource deployment regions** policy permitting only
+`belgiumcentral`, `norwayeast`, `austriaeast`, `switzerlandnorth` and
+`italynorth`; Static Web Apps exists in none of them, and the portal's region
+dropdown gives no warning because it lists where the *service* runs, not where
+*this subscription* may deploy. Azure Functions is available in all five, so
+hosting moved to Firebase and the compute layer stayed on Azure as planned.
+
+### Account ownership and lifecycle
+
+The project spans two cloud accounts with different lifespans, which matters
+more than it sounds.
+
+| Component | Account | Status |
+|---|---|---|
+| Hosting, Auth, Firestore | Firebase project `family-pulse-sznzoj`, personal Google account | Permanent |
+| Azure Function, storage account, App Service plan | Azure for Students, Centria university tenant | **Deleted 29 December 2026 with the student account** |
+| Repository and CI/CD | Personal GitHub | Permanent |
+
+**The Azure subscription was always temporary.** An Azure for Students
+subscription belongs to the university tenant that issued it, so it ends when
+the student account does. Nothing about the architecture is wrong — but a
+reader should know that the compute layer has a fixed expiry while the data
+layer does not, because that asymmetry is a real property of the system.
+
+The subscription was deleted on 29 December 2026. `POST /api/free-slots` no
+longer answers, and the multi-day range search returns the `unreachable`
+error state. **Everything
+else keeps working**: the calendar, authentication, the single-day free-time
+finder (which always ran on-device) and the deployment pipeline are all
+unaffected. The failure is contained because the Function owns no data and
+holds no state — the property that made the architecture worth building is
+also what makes its expiry survivable.
+
+Restoring it needs no code change: create a Function App on any Azure
+subscription, set the `FIREBASE_SERVICE_ACCOUNT` application setting, publish
+with the command in [`azure-functions/README.md`](azure-functions/README.md),
+and rebuild the client with `--dart-define=AZURE_FUNCTIONS_BASE_URL` pointing
+at the new host.
+
+### Firebase billing plan
+
+The project runs on the **Spark (free) plan**. This is deliberate: the app is
+a finished student project with no owner watching a billing dashboard, and an
+unattended pay-as-you-go account is a liability rather than a convenience.
+
+The consequence is that **profile photo upload is disabled**. Cloud Storage
+for Firebase requires the Blaze plan on projects created after October 2024,
+and this one uses the newer `.firebasestorage.app` bucket. The `putData()` fix
+and the bucket CORS configuration described under *Running on the web* are
+both still correct and still in the codebase — the storage bucket simply is
+not billable on Spark.
+
+To re-enable it, upgrade the project to Blaze in the Firebase console under
+**Usage and billing → Details & settings**. Firebase's free monthly quota
+covers this app's usage several times over, so the practical cost is zero; the
+reason for staying on Spark is exposure, not price.
+
+---
+
+## Running on the web
+
+The app targets Android and the web from one codebase, but two things behave
+differently in a browser and both were shipped broken before being found.
+
+### Uploads must use `putData()`, not `putFile()`
+
+`firebase_storage`'s `putFile()` takes a `dart:io` `File`, which does not
+exist on web — the web implementation throws
+`UnimplementedError: putFile() is not implemented`. Profile photos therefore
+worked on Android and could never work in a browser.
+
+`StorageService.uploadProfilePhoto()` takes `Uint8List` bytes and calls
+`putData()`, which is implemented on every platform. `image_picker` already
+returns an `XFile` everywhere, so `readAsBytes()` gives one upload path rather
+than a conditional import. Use `MemoryImage` rather than `FileImage` to preview
+a picked image, for the same reason.
+
+### The Storage bucket needs CORS configured
+
+Cloud Storage serves no `Access-Control-Allow-Origin` header by default, so a
+browser refuses to render an image that uploaded successfully. The symptom is
+an upload that reports success and an avatar that stays blank, with
+`blocked by CORS policy` in the console.
+
+This is bucket configuration, not code — no rebuild, no deploy:
+
+```bash
+cat > cors.json <<'EOF'
+[
+  {
+    "origin": [
+      "https://family-pulse-sznzoj.web.app",
+      "https://family-pulse-sznzoj.firebaseapp.com",
+      "http://localhost:5000",
+      "http://localhost:8080"
+    ],
+    "method": ["GET", "HEAD"],
+    "responseHeader": ["Content-Type"],
+    "maxAgeSeconds": 3600
+  }
+]
+EOF
+gcloud storage buckets update gs://family-pulse-sznzoj.firebasestorage.app \
+  --cors-file=cors.json
+```
+
+Verify with:
+
+```bash
+gcloud storage buckets describe gs://family-pulse-sznzoj.firebasestorage.app \
+  --format="default(cors_config)"
+```
+
+Most guides still show `gsutil cors set`. That works, but `gsutil` is legacy —
+`gcloud storage` is the current tooling.
+
+### Other web differences
+
+- `flutter_local_notifications` has no web implementation. It no-ops on init
+  rather than throwing, so the app starts; scheduling a reminder in a browser
+  is untested.
+- The camera option is hidden on web, where most desktop browsers fall back to
+  a file picker anyway.
+- Flutter web installs a service worker, so a hard reload does not always pick
+  up a new deploy. Use a private window when verifying a release.
+
 ---
 
 ## Getting Started
@@ -311,3 +545,50 @@ Every push and pull request automatically runs:
    secrets, `CI_NOTIFY_EMAILS` repo variable)
 
 A pull request must pass all checks before it can be merged to `main`.
+
+### Continuous deployment — `.github/workflows/deploy-web.yml`
+
+Every push to `main` or `rex/azure-deployment` deploys the web client. There
+is no manual step and therefore no way for what is live to drift from what is
+on the branch:
+
+| Stage | What it does | Why it is ordered this way |
+|---|---|---|
+| **1. Test Azure Functions** | `npm install` + `npm test` in `azure-functions/` | 10 unit tests over pure date arithmetic — no Azure, no Firebase, no network. Runs in ~10s, so a broken free-time search never reaches a deploy |
+| **2. Build and deploy web** | `flutter analyze`, `flutter build web --release`, publish to Firebase Hosting | Only runs if stage 1 passed |
+
+**The Azure Function is not deployed by this pipeline.** Flex Consumption
+issues no publish profile, so `Azure/functions-action` cannot authenticate the
+way it does on other plans; the supported route is `azure/login` with a service
+principal and OIDC federation, which needs an app registration this tenant does
+not permit without administrator consent. The function therefore ships with a
+manual `func azure functionapp publish`.
+
+That is a real gap and worth naming: the client deploys itself, the backend
+does not, so the two can drift between releases. Closing it is the first item
+of further work.
+
+The Azure Function's base URL is injected at build time rather than hardcoded:
+
+```bash
+flutter build web --release \
+  --dart-define=AZURE_FUNCTIONS_BASE_URL=https://familypulse-fn-sznzoj.azurewebsites.net
+```
+
+The same source therefore builds against a local `func start`, a staging
+deployment, or production without editing Dart.
+
+`concurrency` with `cancel-in-progress` means a newer push cancels an
+in-flight deploy instead of two runs racing to publish to the same site.
+
+**Required secrets:**
+
+| Secret | Used by |
+|---|---|
+| `FIREBASE_SERVICE_ACCOUNT_FAMILY_PULSE` | Firebase Hosting deploy. The Azure Function reads the same credential from its own `FIREBASE_SERVICE_ACCOUNT` application setting |
+
+It is committed nowhere in this repository.
+
+Before this workflow existed, the live site was whatever someone had last run
+`firebase deploy` against from their laptop. That is precisely the drift
+continuous deployment exists to prevent.

@@ -1,0 +1,112 @@
+# Continuous deployment for the FamilyPulse web client.
+#
+# Every push to a tracked branch builds the Flutter web release and publishes
+# it to Firebase Hosting. There is no manual step: no local `flutter build`,
+# no `firebase deploy` from a laptop, and therefore no way for what is live to
+# drift from what is on the branch.
+#
+# Azure Static Web Apps was the original target. The subscription's "Allowed
+# resource deployment regions" policy permits only five European regions and
+# Static Web Apps exists in none of them, so hosting moved to Firebase while
+# the Azure Functions backend stayed where it is. See azure-functions/README.md.
+
+name: Deploy web
+
+on:
+  push:
+    branches:
+      - main
+      - rex/azure-deployment
+  workflow_dispatch:
+
+concurrency:
+  # A newer push makes an in-flight deploy pointless — cancel it rather than
+  # racing two deploys to the same hosting site.
+  group: deploy-web-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.44.8'
+  FIREBASE_PROJECT_ID: family-pulse-sznzoj
+  AZURE_FUNCTIONS_BASE_URL: https://familypulse-fn-sznzoj.azurewebsites.net
+
+jobs:
+  # The backend's slot algorithm is pure arithmetic with no I/O, so it can be
+  # tested in seconds without Azure, Firebase or a network. Running it as a
+  # gate means a broken free-time search never reaches a deploy.
+  test-functions:
+    name: Test Azure Functions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        working-directory: azure-functions
+        run: npm install
+
+      - name: Run unit tests
+        working-directory: azure-functions
+        run: npm test
+
+  # NOTE: the Azure Function is deployed manually, not from here.
+  #
+  # Flex Consumption does not issue publish profiles, so Azure/functions-action
+  # cannot authenticate the way it does for other plans. The supported route is
+  # azure/login with a service principal and OIDC federation, which requires an
+  # app registration this subscription's tenant does not permit without
+  # administrator consent.
+  #
+  # Until that is arranged, the function ships with:
+  #   cd azure-functions && npm install --omit=dev \
+  #     && func azure functionapp publish familypulse-fn-sznzoj --javascript
+  #
+  # This is a known gap, not an oversight: the web client deploys itself, the
+  # backend does not, and the two can therefore drift between releases.
+
+  build-and-deploy:
+    name: Build and deploy web client
+    runs-on: ubuntu-latest
+    needs: test-functions
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: subosito/flutter-action@v2
+        with:
+          # Pinned deliberately. With `channel: stable` and no version, the
+          # runner installs whatever Flutter shipped most recently, so a build
+          # that passed yesterday can fail today for reasons unrelated to the
+          # change being built — which is what happened on the first run of
+          # this workflow. Bump this on purpose, not by accident.
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        # Infos do not fail the build. The project carries framework-level
+        # deprecation notices in files this change does not touch; treating
+        # them as errors would block every deploy until an unrelated
+        # migration is finished. Warnings and errors still fail.
+        run: flutter analyze --no-fatal-infos
+
+      - name: Build web
+        # The function's base URL is injected at build time rather than
+        # hardcoded, so the same source can be pointed at a local `func start`
+        # or a different deployment without editing Dart.
+        run: |
+          flutter build web --release \
+            --dart-define=AZURE_FUNCTIONS_BASE_URL=${{ env.AZURE_FUNCTIONS_BASE_URL }}
+
+      - name: Deploy to Firebase Hosting
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_FAMILY_PULSE }}
+          projectId: ${{ env.FIREBASE_PROJECT_ID }}
+          channelId: live
