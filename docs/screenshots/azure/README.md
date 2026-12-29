@@ -10,6 +10,7 @@ and the deployment pipeline.
 | `03_cors_and_401_auth_check.png` | CORS restricted to `https://family-pulse-sznzoj.web.app` only, and two anonymous requests rejected with `HTTP 401`. The 401 is the point — Firebase token validation runs before any Firestore access |
 | `04_demo_family_seeded.png` | The seed script creating three accounts, one family and 48 events across 14 days, so a reviewer finds a populated calendar rather than an empty one |
 | `05_ci_caught_environment_drift.png` | The pipeline failing on 31 deprecation infos that `flutter analyze` passed locally. The runner had installed a newer Flutter than the development machine. This is the case for pinning a toolchain: an unpinned build is not reproducible, and CI caught a class of problem a laptop structurally cannot |
+| `07_resource_group_final_state.jpg` | The `familypulse-ne` resource group on 29 December 2026, shortly before the subscription was deleted: the Function App, its App Service plan and the storage account, all in Norway East under Azure for Students. The last record of the resources existing |
 | `06_pipeline_green.png` | Both jobs passing — Azure Functions unit tests, then Flutter build and Firebase Hosting deploy — in 2m 40s |
 
 The failure in `05` is deliberately kept. A pipeline that has never failed has

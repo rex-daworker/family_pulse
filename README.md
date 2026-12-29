@@ -147,7 +147,7 @@ more than it sounds.
 | Component | Account | Status |
 |---|---|---|
 | Hosting, Auth, Firestore | Firebase project `family-pulse-sznzoj`, personal Google account | Permanent |
-| Azure Function, storage account, App Service plan | Azure for Students, Centria university tenant | **Expires with the student account, December 2026** |
+| Azure Function, storage account, App Service plan | Azure for Students, Centria university tenant | **Deleted 29 December 2026 with the student account** |
 | Repository and CI/CD | Personal GitHub | Permanent |
 
 **The Azure subscription was always temporary.** An Azure for Students
@@ -156,8 +156,9 @@ the student account does. Nothing about the architecture is wrong — but a
 reader should know that the compute layer has a fixed expiry while the data
 layer does not, because that asymmetry is a real property of the system.
 
-When the subscription lapses, `POST /api/free-slots` stops answering and the
-multi-day range search returns the `unreachable` error state. **Everything
+The subscription was deleted on 29 December 2026. `POST /api/free-slots` no
+longer answers, and the multi-day range search returns the `unreachable`
+error state. **Everything
 else keeps working**: the calendar, authentication, the single-day free-time
 finder (which always ran on-device) and the deployment pipeline are all
 unaffected. The failure is contained because the Function owns no data and
