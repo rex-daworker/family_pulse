@@ -1,3 +1,19 @@
+# Continuous integration for the FamilyPulse Flutter client.
+#
+# The Flutter version is pinned deliberately. An unpinned `channel: stable`
+# resolves to whatever Flutter released most recently, so a run can fail on a
+# commit nobody touched: in December 2026 stable moved to 3.50.x, which
+# deprecated package:flutter/material.dart in favour of package:material_ui,
+# and every file in lib/ began reporting a deprecation info.
+#
+# `flutter analyze` treats infos as fatal by default, so those infos failed the
+# build. --no-fatal-infos keeps warnings and errors fatal, which is what this
+# check is for, while letting upstream deprecation notices through.
+#
+# Keep this version in step with .github/workflows/deploy-web.yml: if the two
+# workflows build on different toolchains, a green CI run says nothing about
+# whether the deploy will succeed.
+
 name: Flutter CI
 
 on:
@@ -5,6 +21,9 @@ on:
     branches: [main, dev]
   pull_request:
     branches: [main]
+
+env:
+  FLUTTER_VERSION: '3.44.8'
 
 jobs:
   build:
@@ -17,13 +36,14 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          channel: "stable"
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
 
       - name: Install dependencies
         run: flutter pub get
 
       - name: Analyze code
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
 
       - name: Check formatting
         run: dart format --output=none --set-exit-if-changed .
