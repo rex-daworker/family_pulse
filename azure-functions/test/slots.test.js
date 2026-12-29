@@ -8,6 +8,12 @@ const DAY0 = new Date('2026-12-01T00:00:00.000Z');
 const at = (dayIndex, hour, minute = 0) =>
   new Date(DAY0.getTime() + dayIndex * 86400000 + hour * 3600000 + minute * 60000);
 
+// The range search clamps each day to the present, so a test with a fixed
+// fixture date starts failing once that date is in the past. Every test that
+// is not about the clamp pins notBefore to the epoch, which keeps the result
+// the same whatever day the suite runs on.
+const ALWAYS = new Date(0);
+
 const busy = (userId, dayIndex, fromHour, toHour) => ({
   userId,
   start: at(dayIndex, fromHour),
@@ -93,6 +99,7 @@ test('the range search spans days and ranks longest first', () => {
     dayStartHour: 8,
     dayEndHour: 22,
     minDurationMinutes: 60,
+    notBefore: ALWAYS,
   });
 
   assert.equal(slots[0].dayIndex, 2);
@@ -108,6 +115,7 @@ test('equal-length windows are ranked soonest first', () => {
     rangeStart: DAY0,
     days: 3,
     minDurationMinutes: 60,
+    notBefore: ALWAYS,
   });
 
   assert.deepEqual(
@@ -124,6 +132,7 @@ test('maxResults truncates after ranking, not before', () => {
     days: 5,
     minDurationMinutes: 60,
     maxResults: 2,
+    notBefore: ALWAYS,
   });
 
   assert.equal(slots.length, 2);
