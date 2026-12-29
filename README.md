@@ -139,6 +139,55 @@ dropdown gives no warning because it lists where the *service* runs, not where
 *this subscription* may deploy. Azure Functions is available in all five, so
 hosting moved to Firebase and the compute layer stayed on Azure as planned.
 
+### Account ownership and lifecycle
+
+The project spans two cloud accounts with different lifespans, which matters
+more than it sounds.
+
+| Component | Account | Status |
+|---|---|---|
+| Hosting, Auth, Firestore | Firebase project `family-pulse-sznzoj`, personal Google account | Permanent |
+| Azure Function, storage account, App Service plan | Azure for Students, Centria university tenant | **Expires with the student account, December 2026** |
+| Repository and CI/CD | Personal GitHub | Permanent |
+
+**The Azure subscription was always temporary.** An Azure for Students
+subscription belongs to the university tenant that issued it, so it ends when
+the student account does. Nothing about the architecture is wrong — but a
+reader should know that the compute layer has a fixed expiry while the data
+layer does not, because that asymmetry is a real property of the system.
+
+When the subscription lapses, `POST /api/free-slots` stops answering and the
+multi-day range search returns the `unreachable` error state. **Everything
+else keeps working**: the calendar, authentication, the single-day free-time
+finder (which always ran on-device) and the deployment pipeline are all
+unaffected. The failure is contained because the Function owns no data and
+holds no state — the property that made the architecture worth building is
+also what makes its expiry survivable.
+
+Restoring it needs no code change: create a Function App on any Azure
+subscription, set the `FIREBASE_SERVICE_ACCOUNT` application setting, publish
+with the command in [`azure-functions/README.md`](azure-functions/README.md),
+and rebuild the client with `--dart-define=AZURE_FUNCTIONS_BASE_URL` pointing
+at the new host.
+
+### Firebase billing plan
+
+The project runs on the **Spark (free) plan**. This is deliberate: the app is
+a finished student project with no owner watching a billing dashboard, and an
+unattended pay-as-you-go account is a liability rather than a convenience.
+
+The consequence is that **profile photo upload is disabled**. Cloud Storage
+for Firebase requires the Blaze plan on projects created after October 2024,
+and this one uses the newer `.firebasestorage.app` bucket. The `putData()` fix
+and the bucket CORS configuration described under *Running on the web* are
+both still correct and still in the codebase — the storage bucket simply is
+not billable on Spark.
+
+To re-enable it, upgrade the project to Blaze in the Firebase console under
+**Usage and billing → Details & settings**. Firebase's free monthly quota
+covers this app's usage several times over, so the practical cost is zero; the
+reason for staying on Spark is exposure, not price.
+
 ---
 
 ## Running on the web
