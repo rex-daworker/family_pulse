@@ -43,11 +43,18 @@ See [docs/screenshots/web/](docs/screenshots/web/) for capture details.
 
 ### Azure and CI/CD
 
-Build evidence for the Azure Functions backend and the deployment pipeline —
-the regional policy that ruled out Static Web Apps, the deployed function,
-the 401 proving token validation runs, the seeded demo family, the CI run
-that caught environment drift, and the green pipeline — is in
-[docs/screenshots/azure/](docs/screenshots/azure/).
+| | |
+|---|---|
+| [![Allowed resource deployment regions policy](docs/screenshots/azure/01_region_policy_allowlist.png)](docs/screenshots/azure/01_region_policy_allowlist.png) | [![CORS allow-list and two anonymous requests rejected with HTTP 401](docs/screenshots/azure/03_cors_and_401_auth_check.png)](docs/screenshots/azure/03_cors_and_401_auth_check.png) |
+| **The constraint that shaped the architecture.** The subscription permits five European regions; Static Web Apps exists in none of them, so hosting went to Firebase and only the Functions backend stayed on Azure | **Authorisation working.** CORS restricted to the Hosting origin, and anonymous callers rejected with `401` before any Firestore access — token validation runs first |
+
+| | |
+|---|---|
+| [![Pipeline run failing on 31 deprecation infos that passed locally](docs/screenshots/azure/05_ci_caught_environment_drift.png)](docs/screenshots/azure/05_ci_caught_environment_drift.png) | [![Both pipeline jobs passing in 2 minutes 40 seconds](docs/screenshots/azure/06_pipeline_green.png)](docs/screenshots/azure/06_pipeline_green.png) |
+| **CI earning its keep.** The runner installed a newer Flutter than the laptop and failed on 31 deprecation infos that `flutter analyze` passed locally — a class of problem a single machine structurally cannot catch | **The pipeline green.** Azure Functions unit tests, then Flutter build and Firebase Hosting deploy, in 2m 40s |
+
+Full set, including the function deploying, the seeded demo family and the
+final resource inventory, in [docs/screenshots/azure/](docs/screenshots/azure/).
 
 ---
 
